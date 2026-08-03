@@ -7,6 +7,9 @@ import errorHandler from './middleware/errorHandler.js';
 
 const app = express();
 
+// Enable trust proxy for correct rate limiting behind reverse proxies (like Render)
+app.set('trust proxy', 1);
+
 // 1. Security Middlewares
 app.use(helmet());
 app.use(cors());

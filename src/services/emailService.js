@@ -15,7 +15,11 @@ if (emailUser && emailPass && emailUser.trim() !== '' && emailPass.trim() !== ''
     auth: {
       user: emailUser,
       pass: emailPass
-    }
+    },
+    // Set short timeouts to avoid hanging on cloud servers (like Render)
+    connectionTimeout: 5000, // 5 seconds
+    greetingTimeout: 5000,   // 5 seconds
+    socketTimeout: 5000      // 5 seconds
   });
 } else {
   console.warn('[WARNING] EMAIL_USER and/or EMAIL_PASS are not defined in the environment variables.');
@@ -169,10 +173,21 @@ export async function sendOtpEmail(email, otp, expiryMinutes = 5) {
       html: html,
     });
 
+    console.log(`========== SMTP TRANSPORTER RESPONSE ==========`);
+    console.log(JSON.stringify(info, null, 2));
+    console.log(`================================================`);
     console.log(`Email sent successfully to ${email}. Message ID: ${info.messageId}`);
     return { success: true, mode: 'production', messageId: info.messageId };
   } catch (error) {
-    console.error(`[Nodemailer Service Error] Failed to send email to ${email}:`, error);
+    console.error("========== SEND OTP ERROR ==========");
+    console.error(error);
+    console.error(error.message);
+    console.error(error.stack);
+    if (error.code || error.responseCode) {
+      console.error(`SMTP Error Code: ${error.code}`);
+      console.error(`SMTP Response: ${error.response}`);
+    }
+    console.error("====================================");
     throw error;
   }
 }

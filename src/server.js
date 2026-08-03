@@ -4,6 +4,12 @@ import app from './app.js';
 // Load environment variables from .env file
 dotenv.config();
 
+// Verify that environment variables are loaded correctly at startup
+console.log('EMAIL_USER:', process.env.EMAIL_USER && process.env.EMAIL_USER.trim() !== '' ? 'Present' : 'Missing');
+console.log('EMAIL_PASS:', process.env.EMAIL_PASS && process.env.EMAIL_PASS.trim() !== '' ? 'Present' : 'Missing');
+console.log('EMAIL_FROM:', process.env.EMAIL_FROM && process.env.EMAIL_FROM.trim() !== '' ? 'Present' : 'Missing');
+console.log('NODE_ENV:', process.env.NODE_ENV || 'development');
+
 const PORT = process.env.PORT || 3000;
 
 const server = app.listen(PORT, () => {

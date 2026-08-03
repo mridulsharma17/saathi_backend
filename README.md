@@ -7,12 +7,12 @@ A secure, production-ready OTP (One-Time Password) verification service for the 
 ## Features
 
 - **Secure OTP Generation**: Uses cryptographically secure random integers (`crypto.randomInt`).
-- **Gmail + Nodemailer Integration**: Sends beautifully styled, mobile-responsive HTML emails via Gmail.
+- **Gmail + Nodemailer Integration**: Sends beautifully styled, mobile-responsive HTML emails via Gmail SMTP.
 - **Brute Force Protection**: Limits maximum OTP verification attempts to 5 per session.
 - **Auto Expiration**: OTPs automatically expire after a configurable duration (default: 5 minutes).
 - **IP Rate Limiting**: Built-in rate limiting on sending (`5 requests / 10 mins`) and verifying (`20 requests / 10 mins`) to prevent abuse and brute force.
-- **Security Essentials**: Configured with CORS and Helmet headers.
-- **Seamless Local Development**: Automatically falls back to console-logging OTPs if no Gmail credentials are configured.
+- **Security Essentials**: Configured with CORS, Helmet headers, and reverse proxy trust settings (`trust proxy`) for cloud deployment environments.
+- **Seamless Local Development**: Automatically falls back to console-logging OTPs if Gmail credentials are not configured.
 - **Production-Ready**: Configured for instant deployment on Render or Railway.
 
 ---
@@ -38,7 +38,7 @@ saathi-backend/
 │   ├── controllers/
 │   │     otpController.js  # Controller logic (send & verify validations)
 │   ├── services/
-│   │     emailService.js   # HTML email dispatch via Gmail SMTP & dev mock fallback
+│   │     emailService.js   # HTML email dispatch & dev mock fallback
 │   ├── utils/
 │   │     otpGenerator.js   # Cryptographically secure 6-digit OTP generator
 │   │     otpStore.js       # In-memory store (Map wrapper, swappable)
@@ -71,11 +71,11 @@ Create a `.env` file in the root directory:
 PORT=3000
 
 # Leave empty for local development console fallback
-EMAIL_USER=your-gmail@gmail.com
+EMAIL_USER=your-gmail-address@gmail.com
 EMAIL_PASS=your-gmail-app-password
 
-# The sender identity
-EMAIL_FROM=Saathi <your-gmail@gmail.com>
+# The sender display identity
+EMAIL_FROM=Saathi <your-gmail-address@gmail.com>
 
 # Time (in minutes) before an OTP expires
 OTP_EXPIRY_MINUTES=5
@@ -208,7 +208,7 @@ Verifies the provided OTP code against the record in the store. Validates that t
 
 ## Deployment Guide
 
-This repository is pre-configured to be deployed out-of-the-box without code edits.
+This repository is pre-configured to be deployed out-of-the-box without code changes.
 
 ### 1. Render Deployment
 1. Create a new **Web Service** on [Render](https://render.com).
@@ -220,9 +220,9 @@ This repository is pre-configured to be deployed out-of-the-box without code edi
 4. Under **Advanced**, add Environment Variables:
    - `PORT`: `3000` (Render will override or map this automatically)
    - `NODE_ENV`: `production`
-   - `EMAIL_USER`: *(Your Gmail address)*
-   - `EMAIL_PASS`: *(Your Gmail App Password)*
-   - `EMAIL_FROM`: `Saathi <your-gmail@gmail.com>`
+   - `EMAIL_USER`: *(Your Gmail SMTP user address)*
+   - `EMAIL_PASS`: *(Your Gmail SMTP App Password)*
+   - `EMAIL_FROM`: `Saathi <your-gmail-address@gmail.com>`
    - `OTP_EXPIRY_MINUTES`: `5`
 5. Click **Deploy Web Service**.
 
@@ -246,5 +246,6 @@ This repository is pre-configured to be deployed out-of-the-box without code edi
 2. **IP Limiter**: Limits route spamming via `express-rate-limit`.
 3. **Data Sanitization**: Auto-trimming/lowercasing of email requests, limiting body payloads to `10kb`.
 4. **Header Protection**: Uses `helmet` to hide vulnerable headers (`X-Powered-By`) and set secure HTTP standards.
-5. **No Exposure**: Secret credentials are read strictly from the process environment (`.env`). The generated OTP is **never** sent back in any HTTP API response.
-6. **Instant Clean Up**: Verification codes are immediately deleted from storage upon successful verification.
+5. **Reverse Proxy Trust**: Uses `app.set("trust proxy", 1)` to handle rate limiting headers correctly behind Render/Railway proxy loads.
+6. **No Exposure**: Secret credentials are read strictly from the process environment (`.env`). The generated OTP is **never** sent back in any HTTP API response.
+7. **Instant Clean Up**: Verification codes are immediately deleted from storage upon successful verification.

@@ -9,17 +9,32 @@ const emailFrom = process.env.EMAIL_FROM || 'Saathi <your-email@gmail.com>';
 
 let transporter = null;
 
+// Clean and validate the 'from' address to ensure compatibility with Gmail's strict SMTP policies.
+// Gmail SMTP strictly requires the 'from' address to match the authenticated Gmail username.
+let fromHeader = emailFrom;
+const placeholderPatterns = [/your-gmail/i, /your-email/i, /onboarding@resend/i, /example\.com/i];
+const hasPlaceholder = placeholderPatterns.some(pat => pat.test(emailFrom));
+
+if (emailUser && emailUser.trim() !== '') {
+  if (hasPlaceholder || !emailFrom.includes(emailUser.trim())) {
+    fromHeader = `Saathi <${emailUser.trim()}>`;
+  }
+}
+
 if (emailUser && emailPass && emailUser.trim() !== '' && emailPass.trim() !== '') {
   transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
-      user: emailUser,
-      pass: emailPass
+      user: emailUser.trim(),
+      pass: emailPass.trim()
     },
     // Set short timeouts to avoid hanging on cloud servers (like Render)
     connectionTimeout: 5000, // 5 seconds
     greetingTimeout: 5000,   // 5 seconds
-    socketTimeout: 5000      // 5 seconds
+    socketTimeout: 5000,     // 5 seconds
+    tls: {
+      rejectUnauthorized: false // Bypasses self-signed certificate/TLS checks when cloud networks route traffic
+    }
   });
 } else {
   console.warn('[WARNING] EMAIL_USER and/or EMAIL_PASS are not defined in the environment variables.');
@@ -167,7 +182,7 @@ export async function sendOtpEmail(email, otp, expiryMinutes = 5) {
 
   try {
     const info = await transporter.sendMail({
-      from: emailFrom,
+      from: fromHeader,
       to: email,
       subject: 'Your Saathi Verification Code',
       html: html,

@@ -3,47 +3,59 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const emailUser = process.env.EMAIL_USER;
-const emailPass = process.env.EMAIL_PASS;
-const emailFrom = process.env.EMAIL_FROM || 'Saathi <your-email@gmail.com>';
+const brevoApiKey = process.env.BREVO_API_KEY?.trim();
+const brevoUser = (process.env.BREVO_USER || process.env.EMAIL_USER)?.trim();
+const brevoPass = (process.env.BREVO_PASS || process.env.BREVO_SMTP_KEY || process.env.EMAIL_PASS)?.trim();
+const brevoHost = process.env.BREVO_HOST?.trim() || 'smtp-relay.brevo.com';
+const brevoPort = parseInt(process.env.BREVO_PORT || '587', 10);
+const emailFrom = process.env.EMAIL_FROM || 'Saathi <mridulsharma1712006@gmail.com>';
+
+/**
+ * Parses sender identity from string like "Saathi <mridulsharma1712006@gmail.com>" or "mridulsharma1712006@gmail.com".
+ * 
+ * @param {string} fromStr 
+ * @returns {{ name: string, email: string }}
+ */
+function parseSender(fromStr) {
+  if (!fromStr) return { name: 'Saathi', email: 'mridulsharma1712006@gmail.com' };
+  const match = fromStr.match(/^(?:"?([^"]*)"?\s)?<([^>]+)>$/);
+  if (match) {
+    return { name: match[1]?.trim() || 'Saathi', email: match[2].trim() };
+  }
+  if (fromStr.includes('@')) {
+    return { name: 'Saathi', email: fromStr.trim() };
+  }
+  return { name: 'Saathi', email: 'mridulsharma1712006@gmail.com' };
+}
 
 let transporter = null;
 
-// Clean and validate the 'from' address to ensure compatibility with Gmail's strict SMTP policies.
-// Gmail SMTP strictly requires the 'from' address to match the authenticated Gmail username.
-let fromHeader = emailFrom;
-const placeholderPatterns = [/your-gmail/i, /your-email/i, /onboarding@resend/i, /example\.com/i];
-const hasPlaceholder = placeholderPatterns.some(pat => pat.test(emailFrom));
-
-if (emailUser && emailUser.trim() !== '') {
-  if (hasPlaceholder || !emailFrom.includes(emailUser.trim())) {
-    fromHeader = `Saathi <${emailUser.trim()}>`;
-  }
-}
-
-if (emailUser && emailPass && emailUser.trim() !== '' && emailPass.trim() !== '') {
+if (brevoUser && brevoPass) {
   transporter = nodemailer.createTransport({
-    service: 'gmail',
+    host: brevoHost,
+    port: brevoPort,
+    secure: brevoPort === 465,
     auth: {
-      user: emailUser.trim(),
-      pass: emailPass.trim()
+      user: brevoUser,
+      pass: brevoPass,
     },
-    // Set short timeouts to avoid hanging on cloud servers (like Render)
-    connectionTimeout: 5000, // 5 seconds
-    greetingTimeout: 5000,   // 5 seconds
-    socketTimeout: 5000,     // 5 seconds
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 10000,
     tls: {
-      rejectUnauthorized: false // Bypasses self-signed certificate/TLS checks when cloud networks route traffic
+      rejectUnauthorized: false
     }
   });
-} else {
-  console.warn('[WARNING] EMAIL_USER and/or EMAIL_PASS are not defined in the environment variables.');
-  console.warn('[WARNING] OTP emails will be logged directly to the console instead of being sent.');
+}
+
+if (!brevoApiKey && !transporter) {
+  console.warn('[WARNING] Neither BREVO_API_KEY nor Brevo SMTP credentials (BREVO_USER/BREVO_PASS) are defined in environment variables.');
+  console.warn('[WARNING] OTP emails will be logged directly to the console in development mode.');
 }
 
 /**
- * Sends a premium verification email using Nodemailer and Gmail.
- * Falls back to console logging in development mode if Gmail credentials are missing.
+ * Sends a verification email using Brevo (REST API or SMTP Relay).
+ * Falls back to console logging in development mode if Brevo credentials are missing.
  * 
  * @param {string} email - Recipient's email address.
  * @param {string} otp - The 6-digit verification code.
@@ -167,43 +179,85 @@ export async function sendOtpEmail(email, otp, expiryMinutes = 5) {
     </html>
   `;
 
-  if (!transporter) {
-    console.log(`[DEVELOPMENT MODE] Email requested for ${email}`);
-    console.log(`[DEVELOPMENT MODE] --- EMAIL BEGIN ---`);
-    console.log(`[DEVELOPMENT MODE] To: ${email}`);
-    console.log(`[DEVELOPMENT MODE] Subject: Your Saathi Verification Code`);
-    console.log(`[DEVELOPMENT MODE] OTP Code: ${otp}`);
-    console.log(`[DEVELOPMENT MODE] --- EMAIL END ---`);
-    console.log(`Email sent (Mock/Console Log)`);
-    return { success: true, mode: 'development', otp };
-  }
+  const senderInfo = parseSender(emailFrom);
+  const fromHeader = `${senderInfo.name} <${senderInfo.email}>`;
 
-  console.log(`Email requested: sending email via Gmail to ${email}`);
+  // Option 1: Send via Brevo REST API (if BREVO_API_KEY is provided)
+  if (brevoApiKey) {
+    console.log(`Email requested: sending email via Brevo REST API to ${email}`);
+    try {
+      const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'accept': 'application/json',
+          'api-key': brevoApiKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: {
+            name: senderInfo.name,
+            email: senderInfo.email,
+          },
+          to: [
+            { email: email }
+          ],
+          subject: 'Your Saathi Verification Code',
+          htmlContent: html,
+        }),
+      });
 
-  try {
-    const info = await transporter.sendMail({
-      from: fromHeader,
-      to: email,
-      subject: 'Your Saathi Verification Code',
-      html: html,
-    });
+      const responseData = await response.json();
 
-    console.log(`========== SMTP TRANSPORTER RESPONSE ==========`);
-    console.log(JSON.stringify(info, null, 2));
-    console.log(`================================================`);
-    console.log(`Email sent successfully to ${email}. Message ID: ${info.messageId}`);
-    return { success: true, mode: 'production', messageId: info.messageId };
-  } catch (error) {
-    console.error("========== SEND OTP ERROR ==========");
-    console.error(error);
-    console.error(error.message);
-    console.error(error.stack);
-    if (error.code || error.responseCode) {
-      console.error(`SMTP Error Code: ${error.code}`);
-      console.error(`SMTP Response: ${error.response}`);
+      if (!response.ok) {
+        throw new Error(responseData.message || `Brevo API error (${response.status}): ${JSON.stringify(responseData)}`);
+      }
+
+      console.log(`========== BREVO REST API RESPONSE ==========`);
+      console.log(JSON.stringify(responseData, null, 2));
+      console.log(`============================================`);
+      console.log(`Email sent successfully via Brevo API to ${email}. Message ID: ${responseData.messageId}`);
+      return { success: true, mode: 'brevo-api', messageId: responseData.messageId };
+    } catch (error) {
+      console.error("========== BREVO REST API ERROR ==========");
+      console.error(error.message);
+      if (!transporter) throw error;
+      console.warn("Falling back to Brevo SMTP Transporter...");
     }
-    console.error("====================================");
-    throw error;
   }
+
+  // Option 2: Send via Brevo SMTP Transporter (if BREVO_USER/EMAIL_USER and BREVO_PASS/EMAIL_PASS are provided)
+  if (transporter) {
+    console.log(`Email requested: sending email via Brevo SMTP (${brevoHost}) to ${email}`);
+    try {
+      const info = await transporter.sendMail({
+        from: fromHeader,
+        to: email,
+        subject: 'Your Saathi Verification Code',
+        html: html,
+      });
+
+      console.log(`========== BREVO SMTP TRANSPORTER RESPONSE ==========`);
+      console.log(JSON.stringify(info, null, 2));
+      console.log(`====================================================`);
+      console.log(`Email sent successfully via Brevo SMTP to ${email}. Message ID: ${info.messageId}`);
+      return { success: true, mode: 'brevo-smtp', messageId: info.messageId };
+    } catch (error) {
+      console.error("========== BREVO SMTP ERROR ==========");
+      console.error(error);
+      throw error;
+    }
+  }
+
+  // Option 3: Development Mode Fallback (Console output)
+  console.log(`[DEVELOPMENT MODE] Email requested for ${email}`);
+  console.log(`[DEVELOPMENT MODE] --- EMAIL BEGIN ---`);
+  console.log(`[DEVELOPMENT MODE] To: ${email}`);
+  console.log(`[DEVELOPMENT MODE] Subject: Your Saathi Verification Code`);
+  console.log(`[DEVELOPMENT MODE] OTP Code: ${otp}`);
+  console.log(`[DEVELOPMENT MODE] --- EMAIL END ---`);
+  console.log(`Email sent (Mock/Console Log)`);
+  return { success: true, mode: 'development', otp };
 }
+
 export default sendOtpEmail;
+

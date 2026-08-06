@@ -1,18 +1,18 @@
 # Saathi OTP Backend Service
 
-A secure, production-ready OTP (One-Time Password) verification service for the **Saathi** Android application, built with Node.js, Express, and Nodemailer (Gmail SMTP).
+A secure, production-ready OTP (One-Time Password) verification service for the **Saathi** Android application, built with Node.js, Express, and Brevo (formerly Sendinblue).
 
 ---
 
 ## Features
 
 - **Secure OTP Generation**: Uses cryptographically secure random integers (`crypto.randomInt`).
-- **Gmail + Nodemailer Integration**: Sends beautifully styled, mobile-responsive HTML emails via Gmail SMTP.
+- **Brevo Email Integration**: Sends beautifully styled, mobile-responsive HTML emails via Brevo REST API or Brevo SMTP relay.
 - **Brute Force Protection**: Limits maximum OTP verification attempts to 5 per session.
 - **Auto Expiration**: OTPs automatically expire after a configurable duration (default: 5 minutes).
 - **IP Rate Limiting**: Built-in rate limiting on sending (`5 requests / 10 mins`) and verifying (`20 requests / 10 mins`) to prevent abuse and brute force.
 - **Security Essentials**: Configured with CORS, Helmet headers, and reverse proxy trust settings (`trust proxy`) for cloud deployment environments.
-- **Seamless Local Development**: Automatically falls back to console-logging OTPs if Gmail credentials are not configured.
+- **Seamless Local Development**: Automatically falls back to console-logging OTPs if Brevo credentials are not configured.
 - **Production-Ready**: Configured for instant deployment on Render or Railway.
 
 ---
@@ -21,7 +21,7 @@ A secure, production-ready OTP (One-Time Password) verification service for the 
 
 - **Runtime**: Node.js (ES Modules)
 - **Framework**: Express.js
-- **Email Service**: Gmail SMTP (Nodemailer)
+- **Email Service**: Brevo API / Brevo SMTP (Nodemailer)
 - **Security**: Helmet, CORS, Express Rate Limit
 - **Logging**: Morgan
 - **Development**: Nodemon
@@ -70,12 +70,15 @@ Create a `.env` file in the root directory:
 ```env
 PORT=3000
 
-# Leave empty for local development console fallback
-EMAIL_USER=your-gmail-address@gmail.com
-EMAIL_PASS=your-gmail-app-password
+# Option 1: Brevo REST API Key (Recommended)
+BREVO_API_KEY=your_brevo_api_key_here
 
-# The sender display identity
-EMAIL_FROM=Saathi <your-gmail-address@gmail.com>
+# Option 2: Brevo SMTP Credentials
+BREVO_USER=your_brevo_account_email@example.com
+BREVO_PASS=your_brevo_smtp_key
+
+# The sender display identity (must be verified in Brevo)
+EMAIL_FROM=Saathi <mridulsharma1712006@gmail.com>
 
 # Time (in minutes) before an OTP expires
 OTP_EXPIRY_MINUTES=5
@@ -220,9 +223,8 @@ This repository is pre-configured to be deployed out-of-the-box without code cha
 4. Under **Advanced**, add Environment Variables:
    - `PORT`: `3000` (Render will override or map this automatically)
    - `NODE_ENV`: `production`
-   - `EMAIL_USER`: *(Your Gmail SMTP user address)*
-   - `EMAIL_PASS`: *(Your Gmail SMTP App Password)*
-   - `EMAIL_FROM`: `Saathi <your-gmail-address@gmail.com>`
+   - `BREVO_API_KEY`: *(Your Brevo API Key)*
+   - `EMAIL_FROM`: `Saathi <mridulsharma1712006@gmail.com>`
    - `OTP_EXPIRY_MINUTES`: `5`
 5. Click **Deploy Web Service**.
 
@@ -231,8 +233,7 @@ This repository is pre-configured to be deployed out-of-the-box without code cha
 2. Choose **Deploy from GitHub repo** and select this repo.
 3. Railway automatically detects the `package.json` file and configures the build setup.
 4. Go to **Variables** and add:
-   - `EMAIL_USER`
-   - `EMAIL_PASS`
+   - `BREVO_API_KEY` (or `BREVO_USER` & `BREVO_PASS`)
    - `EMAIL_FROM`
    - `OTP_EXPIRY_MINUTES`
    - `NODE_ENV`: `production`
@@ -249,3 +250,4 @@ This repository is pre-configured to be deployed out-of-the-box without code cha
 5. **Reverse Proxy Trust**: Uses `app.set("trust proxy", 1)` to handle rate limiting headers correctly behind Render/Railway proxy loads.
 6. **No Exposure**: Secret credentials are read strictly from the process environment (`.env`). The generated OTP is **never** sent back in any HTTP API response.
 7. **Instant Clean Up**: Verification codes are immediately deleted from storage upon successful verification.
+

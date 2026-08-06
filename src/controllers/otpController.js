@@ -48,7 +48,7 @@ export async function sendOtp(req, res, next) {
     // 5. Save to store (automatically overwrites any existing OTP record for this email)
     otpStore.save(trimmedEmail, otp, expiresAt);
 
-    // 6. Send the code via Resend (or mock console log in dev)
+    // 6. Send the code via Brevo (or mock console log in dev)
     await sendOtpEmail(trimmedEmail, otp, expiryMinutes);
 
     return res.status(200).json({

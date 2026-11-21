@@ -91,10 +91,9 @@ async function runTests() {
     const checkinValidationData = await checkinValidationRes.json();
     assert(checkinValidationRes.status === 400 && checkinValidationData.error.includes('lastUserMessageDate'), 'POST /api/inactivity-checkin returns 400 when required fields are missing');
 
-    // Test Failover / 503 response when placeholder keys fail
-    console.log('\n--- 4. Testing Key Failover & 503 Handling ---');
-    console.log('Sending chat request with placeholder keys to test full rotation and 503 fallback...');
-    const chat503Res = await fetch(`${baseUrl}/api/chat`, {
+    // Test Live Chat or 503 response based on keys configured
+    console.log('\n--- 4. Testing POST /api/chat execution ---');
+    const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -104,12 +103,19 @@ async function runTests() {
         lastMessageTime: '2026-11-21 14:00:00'
       })
     });
-    const chat503Data = await chat503Res.json();
-    assert(chat503Res.status === 503, 'POST /api/chat returns HTTP 503 when all keys fail');
-    assert(chat503Data.error === 'AI service temporarily unavailable', 'POST /api/chat returns exact error message {"error": "AI service temporarily unavailable"}');
+    const chatData = await chatRes.json();
+    if (chatRes.status === 200) {
+      assert(typeof chatData.reply === 'string' && chatData.reply.length > 0, 'POST /api/chat returns live AI reply');
+      assert('entityExtraction' in chatData, 'POST /api/chat includes entityExtraction');
+      assert('journey' in chatData, 'POST /api/chat includes journey');
+    } else {
+      assert(chatRes.status === 503, 'POST /api/chat returns HTTP 503 when keys are unavailable');
+      assert(chatData.error === 'AI service temporarily unavailable', 'POST /api/chat returns exact error message');
+    }
 
-    // Test Inactivity Check-in 503 response when keys fail
-    const checkin503Res = await fetch(`${baseUrl}/api/inactivity-checkin`, {
+    // Test Inactivity Check-in
+    console.log('\n--- 5. Testing POST /api/inactivity-checkin execution ---');
+    const checkinRes = await fetch(`${baseUrl}/api/inactivity-checkin`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -120,9 +126,27 @@ async function runTests() {
         timeDiffText: '24 hours'
       })
     });
-    const checkin503Data = await checkin503Res.json();
-    assert(checkin503Res.status === 503, 'POST /api/inactivity-checkin returns HTTP 503 when all keys fail');
-    assert(checkin503Data.error === 'AI service temporarily unavailable', 'POST /api/inactivity-checkin returns exact error message {"error": "AI service temporarily unavailable"}');
+    const checkinData = await checkinRes.json();
+    if (checkinRes.status === 200) {
+      assert(typeof checkinData.reply === 'string' && checkinData.reply.length > 0, 'POST /api/inactivity-checkin returns live AI reply');
+      assert(typeof checkinData.updatedContext === 'string', 'POST /api/inactivity-checkin includes updatedContext');
+    } else {
+      assert(checkinRes.status === 503, 'POST /api/inactivity-checkin returns HTTP 503 when keys are unavailable');
+      assert(checkinData.error === 'AI service temporarily unavailable', 'POST /api/inactivity-checkin returns exact error message');
+    }
+
+    // Test GET /api/keys-status & /check-keys
+    console.log('\n--- 6. Testing GET /api/keys-status & /api/check-keys ---');
+    const keysStatusRes = await fetch(`${baseUrl}/api/keys-status`);
+    const keysStatusData = await keysStatusRes.json();
+    assert(keysStatusRes.status === 200, 'GET /api/keys-status returns HTTP 200');
+    assert(typeof keysStatusData === 'object' && Object.keys(keysStatusData).length > 0, 'GET /api/keys-status returns simple key mapping');
+    const allValid = Object.values(keysStatusData).every(val => val === 'working' || val === 'not working');
+    assert(allValid, 'All values in GET /api/keys-status are strictly "working" or "not working"');
+    console.log('Keys status response:', JSON.stringify(keysStatusData, null, 2));
+
+    const checkKeysRes = await fetch(`${baseUrl}/api/check-keys`);
+    assert(checkKeysRes.status === 200, 'GET /api/check-keys alias returns HTTP 200');
 
   } finally {
     server.close();

@@ -4,9 +4,39 @@ dotenv.config();
 
 // Configuration
 const DEFAULT_TIMEOUT_MS = parseInt(process.env.AI_REQUEST_TIMEOUT_MS || '60000', 10); // 1 minute timeout
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-1.5-flash';
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'openrouter/free';
 const COOLDOWN_DURATION_MS = 60 * 1000; // 1 minute cooldown for failed / rate-limited keys
+
+/**
+ * Returns the currently configured Gemini model from .env (e.g. GEMINI_MODEL or gemni_model).
+ * Dynamic getter allows changing the model at any time without server rebuild.
+ *
+ * @returns {string}
+ */
+export function getGeminiModel() {
+  return (
+    process.env.GEMINI_MODEL ||
+    process.env.GEMNI_MODEL ||
+    process.env.gemini_model ||
+    process.env.gemni_model ||
+    'gemini-flash-latest'
+  ).trim().replace(/^["']|["']$/g, '');
+}
+
+/**
+ * Returns the currently configured OpenRouter model from .env.
+ * Dynamic getter allows changing the model at any time without server rebuild.
+ *
+ * @returns {string}
+ */
+export function getOpenRouterModel() {
+  return (
+    process.env.OPENROUTER_MODEL ||
+    process.env.OPEN_ROUTER_MODEL ||
+    process.env.openrouter_model ||
+    process.env.open_router_model ||
+    'openrouter/free'
+  ).trim().replace(/^["']|["']$/g, '');
+}
 
 // In-memory key failure and cooldown tracking
 const keyStatusMap = new Map();
@@ -149,11 +179,12 @@ function isKeyInCooldown(apiKey) {
  * @param {number} [params.timeoutMs]
  * @returns {Promise<string>} Raw text output from Gemini
  */
-export async function callGeminiApi({ apiKey, model = GEMINI_MODEL, systemPrompt, userPrompt, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export async function callGeminiApi({ apiKey, model, systemPrompt, userPrompt, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  const activeModel = model || getGeminiModel();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(`Gemini request timed out after ${timeoutMs}ms`)), timeoutMs);
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent?key=${apiKey}`;
 
   const payload = {
     contents: [
@@ -212,14 +243,15 @@ export async function callGeminiApi({ apiKey, model = GEMINI_MODEL, systemPrompt
  * @param {number} [params.timeoutMs]
  * @returns {Promise<string>} Raw text output from OpenRouter
  */
-export async function callOpenRouterApi({ apiKey, model = OPENROUTER_MODEL, systemPrompt, userPrompt, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export async function callOpenRouterApi({ apiKey, model, systemPrompt, userPrompt, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  const activeModel = model || getOpenRouterModel();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(`OpenRouter request timed out after ${timeoutMs}ms`)), timeoutMs);
 
   const url = 'https://openrouter.ai/api/v1/chat/completions';
 
   const payload = {
-    model,
+    model: activeModel,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
@@ -266,14 +298,15 @@ export async function callOpenRouterApi({ apiKey, model = OPENROUTER_MODEL, syst
  * @param {string} apiKey
  * @param {string} [model]
  */
-function createGeminiClient(apiKey, model = GEMINI_MODEL) {
+function createGeminiClient(apiKey, model) {
+  const activeModel = model || getGeminiModel();
   return {
     provider: 'gemini',
     apiKey,
-    model,
-    generateText: (options) => callGeminiApi({ apiKey, model, ...options }),
+    model: activeModel,
+    generateText: (options) => callGeminiApi({ apiKey, model: activeModel, ...options }),
     generateJSON: async (options) => {
-      const text = await callGeminiApi({ apiKey, model, ...options });
+      const text = await callGeminiApi({ apiKey, model: activeModel, ...options });
       return safeJsonParse(text);
     }
   };
@@ -285,14 +318,15 @@ function createGeminiClient(apiKey, model = GEMINI_MODEL) {
  * @param {string} apiKey
  * @param {string} [model]
  */
-function createOpenRouterClient(apiKey, model = OPENROUTER_MODEL) {
+function createOpenRouterClient(apiKey, model) {
+  const activeModel = model || getOpenRouterModel();
   return {
     provider: 'openrouter',
     apiKey,
-    model,
-    generateText: (options) => callOpenRouterApi({ apiKey, model, ...options }),
+    model: activeModel,
+    generateText: (options) => callOpenRouterApi({ apiKey, model: activeModel, ...options }),
     generateJSON: async (options) => {
-      const text = await callOpenRouterApi({ apiKey, model, ...options });
+      const text = await callOpenRouterApi({ apiKey, model: activeModel, ...options });
       return safeJsonParse(text);
     }
   };
@@ -310,6 +344,8 @@ function createOpenRouterClient(apiKey, model = OPENROUTER_MODEL) {
 export function getWorkingApiKeyAndClient({ excludeKeys = new Set(), skipCooldownCheck = false } = {}) {
   const geminiKeys = getGeminiKeys();
   const openRouterKeys = getOpenRouterKeys();
+  const geminiModel = getGeminiModel();
+  const openRouterModel = getOpenRouterModel();
 
   // 1. Try Gemini keys first (with round-robin rotation across available keys)
   if (geminiKeys.length > 0) {
@@ -325,8 +361,8 @@ export function getWorkingApiKeyAndClient({ excludeKeys = new Set(), skipCooldow
       return {
         provider: 'gemini',
         apiKey: key,
-        model: GEMINI_MODEL,
-        client: createGeminiClient(key, GEMINI_MODEL)
+        model: geminiModel,
+        client: createGeminiClient(key, geminiModel)
       };
     }
   }
@@ -345,8 +381,8 @@ export function getWorkingApiKeyAndClient({ excludeKeys = new Set(), skipCooldow
       return {
         provider: 'openrouter',
         apiKey: key,
-        model: OPENROUTER_MODEL,
-        client: createOpenRouterClient(key, OPENROUTER_MODEL)
+        model: openRouterModel,
+        client: createOpenRouterClient(key, openRouterModel)
       };
     }
   }
@@ -670,6 +706,273 @@ ${context || 'No previous conversation context.'}`;
   return {
     reply: result.reply || '',
     updatedContext: result.updatedContext || context || ''
+  };
+}
+
+/**
+ * Returns detailed descriptors for all configured Gemini and OpenRouter API keys.
+ *
+ * @returns {Array<{ name: string, provider: 'gemini'|'openrouter', model: string, apiKey: string }>}
+ */
+export function getAllConfiguredKeyDetails() {
+  const envEntries = Object.entries(process.env);
+  const result = [];
+  const seenKeys = new Set();
+
+  // 1. Gemini Numbered Keys (e.g. GEMINI_API_KEY_1..20, gemni_api_key_1..20)
+  const geminiPrefixes = ['GEMINI_API_KEY', 'GEMNI_API_KEY'];
+  for (let i = 1; i <= 20; i++) {
+    for (const prefix of geminiPrefixes) {
+      const targetExact = `${prefix}_${i}`.toUpperCase();
+      const entry = envEntries.find(([k]) => k.toUpperCase() === targetExact);
+      if (entry && entry[1] && typeof entry[1] === 'string') {
+        const val = entry[1].trim().replace(/^["']|["']$/g, '');
+        if (val && !seenKeys.has(val)) {
+          seenKeys.add(val);
+          result.push({
+            name: entry[0],
+            provider: 'gemini',
+            model: getGeminiModel(),
+            apiKey: val
+          });
+        }
+      }
+    }
+  }
+
+  // Comma-separated or singular GEMINI_API_KEYS
+  for (const prefix of geminiPrefixes) {
+    const plural = `${prefix}S`.toUpperCase();
+    const singular = prefix.toUpperCase();
+    for (const [k, v] of envEntries) {
+      const upper = k.toUpperCase();
+      if ((upper === plural || upper === singular) && v && typeof v === 'string') {
+        const parsed = parseApiKeys(v);
+        parsed.forEach((val, idx) => {
+          if (!seenKeys.has(val)) {
+            seenKeys.add(val);
+            result.push({
+              name: `${k}[${idx + 1}]`,
+              provider: 'gemini',
+              model: getGeminiModel(),
+              apiKey: val
+            });
+          }
+        });
+      }
+    }
+  }
+
+  // 2. OpenRouter Numbered Keys (e.g. OPENROUTER_API_KEY_1..20)
+  const openrouterPrefixes = ['OPENROUTER_API_KEY', 'OPEN_ROUTER_API_KEY'];
+  for (let i = 1; i <= 20; i++) {
+    for (const prefix of openrouterPrefixes) {
+      const targetExact = `${prefix}_${i}`.toUpperCase();
+      const entry = envEntries.find(([k]) => k.toUpperCase() === targetExact);
+      if (entry && entry[1] && typeof entry[1] === 'string') {
+        const val = entry[1].trim().replace(/^["']|["']$/g, '');
+        if (val && !seenKeys.has(val)) {
+          seenKeys.add(val);
+          result.push({
+            name: entry[0],
+            provider: 'openrouter',
+            model: getOpenRouterModel(),
+            apiKey: val
+          });
+        }
+      }
+    }
+  }
+
+  // Comma-separated or singular OPENROUTER_API_KEYS
+  for (const prefix of openrouterPrefixes) {
+    const plural = `${prefix}S`.toUpperCase();
+    const singular = prefix.toUpperCase();
+    for (const [k, v] of envEntries) {
+      const upper = k.toUpperCase();
+      if ((upper === plural || upper === singular) && v && typeof v === 'string') {
+        const parsed = parseApiKeys(v);
+        parsed.forEach((val, idx) => {
+          if (!seenKeys.has(val)) {
+            seenKeys.add(val);
+            result.push({
+              name: `${k}[${idx + 1}]`,
+              provider: 'openrouter',
+              model: getOpenRouterModel(),
+              apiKey: val
+            });
+          }
+        });
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Tests an individual API key by sending a fast time probe.
+ * If the time is received successfully -> status: "working" (tokens available).
+ * If rate limited / quota exhausted / invalid -> status: "not working" (tokens finished / invalid).
+ *
+ * @param {object} keyDetail
+ * @param {number} [probeTimeoutMs=15000]
+ * @returns {Promise<object>} Status report for the tested key
+ */
+export async function testSingleApiKey(keyDetail, probeTimeoutMs = 15000) {
+  const { name, provider, model, apiKey } = keyDetail;
+  const startTime = Date.now();
+  const maskedKey = apiKey.length > 8 ? `${apiKey.slice(0, 6)}...${apiKey.slice(-4)}` : '***';
+
+  const systemPrompt = 'You are a status checking service. Return ONLY valid JSON: { "time": "current UTC time in ISO 8601" }';
+  const userPrompt = 'What is the current time? Return JSON: { "time": "..." }';
+
+  try {
+    let responseText = '';
+    if (provider === 'gemini') {
+      responseText = await callGeminiApi({
+        apiKey,
+        model,
+        systemPrompt,
+        userPrompt,
+        timeoutMs: probeTimeoutMs
+      });
+    } else {
+      responseText = await callOpenRouterApi({
+        apiKey,
+        model,
+        systemPrompt,
+        userPrompt,
+        timeoutMs: probeTimeoutMs
+      });
+    }
+
+    const latencyMs = Date.now() - startTime;
+    let timeVal = new Date().toISOString();
+
+    try {
+      const parsed = safeJsonParse(responseText);
+      timeVal = parsed.time || parsed.timestamp || timeVal;
+    } catch {
+      timeVal = responseText.replace(/[\r\n]+/g, ' ').slice(0, 50);
+    }
+
+    // Key succeeded! Update in-memory health tracking
+    recordKeySuccess(apiKey);
+
+    return {
+      name,
+      provider,
+      model,
+      maskedKey,
+      status: 'working',
+      timeReceived: timeVal,
+      latencyMs,
+      error: null
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - startTime;
+    const errorMessage = err.message || 'Unknown error';
+    let friendlyReason = 'Error';
+
+    const lowerMsg = errorMessage.toLowerCase();
+    if (
+      err.status === 429 ||
+      lowerMsg.includes('quota') ||
+      lowerMsg.includes('resource_exhausted') ||
+      lowerMsg.includes('rate limit') ||
+      lowerMsg.includes('credit') ||
+      lowerMsg.includes('token')
+    ) {
+      friendlyReason = 'Tokens finished / Quota exhausted (Rate limit 429)';
+    } else if (
+      err.status === 400 ||
+      err.status === 401 ||
+      err.status === 403 ||
+      lowerMsg.includes('invalid') ||
+      lowerMsg.includes('unauthorized') ||
+      lowerMsg.includes('key not valid')
+    ) {
+      friendlyReason = 'Invalid or expired API Key';
+    } else if (lowerMsg.includes('timed out')) {
+      friendlyReason = 'Request timed out';
+    } else {
+      friendlyReason = errorMessage;
+    }
+
+    // Record failure in memory so normal traffic avoids it during cooldown
+    recordKeyFailure(apiKey, err);
+
+    return {
+      name,
+      provider,
+      model,
+      maskedKey,
+      status: 'not working',
+      timeReceived: null,
+      latencyMs,
+      error: friendlyReason,
+      errorDetails: errorMessage
+    };
+  }
+}
+
+/**
+ * Probes all configured API keys simultaneously to verify token availability and responsiveness.
+ *
+ * @param {number} [probeTimeoutMs=15000]
+ * @returns {Promise<object>} Complete health audit of all keys
+ */
+export async function checkAllKeysStatus(probeTimeoutMs = 15000) {
+  const allKeyDetails = getAllConfiguredKeyDetails();
+
+  if (allKeyDetails.length === 0) {
+    return {
+      status: 'warning',
+      message: 'No API keys configured in environment',
+      checkedAt: new Date().toISOString(),
+      summary: { totalKeys: 0, workingKeys: 0, notWorkingKeys: 0 },
+      keys: []
+    };
+  }
+
+  // Run probe checks in parallel
+  const probeResults = await Promise.all(
+    allKeyDetails.map(keyDetail => testSingleApiKey(keyDetail, probeTimeoutMs))
+  );
+
+  const workingCount = probeResults.filter(k => k.status === 'working').length;
+  const notWorkingCount = probeResults.length - workingCount;
+
+  const geminiResults = probeResults.filter(k => k.provider === 'gemini');
+  const openrouterResults = probeResults.filter(k => k.provider === 'openrouter');
+
+  // Simple key name -> "working" | "not working" map
+  const simpleStatus = {};
+  for (const item of probeResults) {
+    simpleStatus[item.name] = item.status;
+  }
+
+  return {
+    simpleStatus,
+    status: workingCount > 0 ? 'success' : 'all_keys_failed',
+    checkedAt: new Date().toISOString(),
+    summary: {
+      totalKeys: probeResults.length,
+      workingKeys: workingCount,
+      notWorkingKeys: notWorkingCount,
+      gemini: {
+        total: geminiResults.length,
+        working: geminiResults.filter(k => k.status === 'working').length,
+        notWorking: geminiResults.filter(k => k.status === 'not working').length
+      },
+      openrouter: {
+        total: openrouterResults.length,
+        working: openrouterResults.filter(k => k.status === 'working').length,
+        notWorking: openrouterResults.filter(k => k.status === 'not working').length
+      }
+    },
+    keys: probeResults
   };
 }
 

@@ -1,4 +1,4 @@
-import { processChat, generateInactivityCheckin } from '../services/aiService.js';
+import { processChat, generateInactivityCheckin, checkAllKeysStatus } from '../services/aiService.js';
 
 /**
  * Controller for POST /api/chat
@@ -76,6 +76,27 @@ export async function handleInactivityCheckin(req, res, next) {
     }
 
     return res.status(500).json({ error: error.message || 'Internal server error while generating check-in' });
+  }
+}
+
+/**
+ * Controller for GET /api/keys-status
+ * Probes all configured Gemini and OpenRouter API keys to check token availability.
+ * Returns simple key-value format: { "KEY_NAME": "working" | "not working" }
+ */
+export async function handleKeysStatus(req, res, next) {
+  try {
+    const result = await checkAllKeysStatus();
+    if (req.query?.detailed === 'true') {
+      return res.status(200).json(result);
+    }
+    // Return simple { keyName: "working" | "not working" } map
+    return res.status(200).json(result.simpleStatus || result);
+  } catch (error) {
+    console.error('[AI Controller] Error in handleKeysStatus:', error.message);
+    return res.status(500).json({
+      error: error.message || 'Failed to check keys status'
+    });
   }
 }
 

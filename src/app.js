@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import otpRoutes from './routes/otpRoutes.js';
+import aiRoutes from './routes/aiRoutes.js';
 import errorHandler from './middleware/errorHandler.js';
 
 const app = express();
@@ -20,7 +21,7 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 // 3. Body Parsing Middleware (JSON parsing with size limit protection)
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: '100kb' }));
 
 // 4. Base health check endpoint
 app.get('/health', (req, res) => {
@@ -33,6 +34,7 @@ app.get('/health', (req, res) => {
 
 // 5. Mount API Routes
 app.use('/api', otpRoutes);
+app.use('/api', aiRoutes);
 
 // 6. Handle Undefined Routes
 app.all('*', (req, res, next) => {

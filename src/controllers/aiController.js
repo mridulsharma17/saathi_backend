@@ -1,0 +1,81 @@
+import { processChat, generateInactivityCheckin } from '../services/aiService.js';
+
+/**
+ * Controller for POST /api/chat
+ * Handles 2-step AI pipeline:
+ *  1. Entity identification
+ *  2. Unified Rahi response, context update, smart memory & journey detection.
+ */
+export async function handleChat(req, res, next) {
+  try {
+    const { userId, message, context, lastMessageTime } = req.body || {};
+
+    // Validate required fields
+    if (!userId || typeof userId !== 'string' || userId.trim() === '') {
+      return res.status(400).json({ error: 'Missing or invalid required field: userId' });
+    }
+    if (!message || typeof message !== 'string' || message.trim() === '') {
+      return res.status(400).json({ error: 'Missing or invalid required field: message' });
+    }
+
+    const result = await processChat({
+      userId: userId.trim(),
+      message: message.trim(),
+      context: typeof context === 'string' ? context.trim() : '',
+      lastMessageTime: typeof lastMessageTime === 'string' ? lastMessageTime.trim() : new Date().toISOString()
+    });
+
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error('[AI Controller] Error in handleChat:', error.message);
+
+    // If all API keys failed or rate-limited, return HTTP 503
+    if (error.statusCode === 503 || error.isAllKeysFailed || error.message?.includes('AI service temporarily unavailable')) {
+      return res.status(503).json({ error: 'AI service temporarily unavailable' });
+    }
+
+    // For any JSON parsing errors or upstream issues
+    return res.status(500).json({ error: error.message || 'Internal server error while processing chat' });
+  }
+}
+
+/**
+ * Controller for POST /api/inactivity-checkin
+ * Generates personalized check-in message when user is inactive >= 15 hours.
+ */
+export async function handleInactivityCheckin(req, res, next) {
+  try {
+    const { userId, context, lastUserMessageDate, currentDate, timeDiffText } = req.body || {};
+
+    // Validate required fields
+    if (!userId || typeof userId !== 'string' || userId.trim() === '') {
+      return res.status(400).json({ error: 'Missing or invalid required field: userId' });
+    }
+    if (!lastUserMessageDate || typeof lastUserMessageDate !== 'string' || lastUserMessageDate.trim() === '') {
+      return res.status(400).json({ error: 'Missing or invalid required field: lastUserMessageDate' });
+    }
+    if (!timeDiffText || typeof timeDiffText !== 'string' || timeDiffText.trim() === '') {
+      return res.status(400).json({ error: 'Missing or invalid required field: timeDiffText' });
+    }
+
+    const result = await generateInactivityCheckin({
+      userId: userId.trim(),
+      context: typeof context === 'string' ? context.trim() : '',
+      lastUserMessageDate: lastUserMessageDate.trim(),
+      currentDate: typeof currentDate === 'string' && currentDate.trim() !== '' ? currentDate.trim() : new Date().toISOString(),
+      timeDiffText: timeDiffText.trim()
+    });
+
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error('[AI Controller] Error in handleInactivityCheckin:', error.message);
+
+    // If all API keys failed or rate-limited, return HTTP 503
+    if (error.statusCode === 503 || error.isAllKeysFailed || error.message?.includes('AI service temporarily unavailable')) {
+      return res.status(503).json({ error: 'AI service temporarily unavailable' });
+    }
+
+    return res.status(500).json({ error: error.message || 'Internal server error while generating check-in' });
+  }
+}
+

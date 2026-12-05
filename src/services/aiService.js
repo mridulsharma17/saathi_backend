@@ -525,7 +525,7 @@ function normalizeJourneyCategory(category) {
  * @param {string} [params.context]
  * @returns {Promise<{ name: string|null, relation: string|null, otherNames: string[] }>}
  */
-export async function extractEntity({ userId, message, context = '' }) {
+export async function extractEntity({ message, context = '' }) {
   const systemPrompt = `You are an entity identification system. Analyze the user's message and context.
 Extract:
 1. 'name': The specific proper name or proper nickname of the person/thing mentioned (or null). Generic relationship terms ('crush', 'friend', 'boss', 'brother', 'mom') are NOT names. Put relationship terms under 'relation' and leave 'name' as null.

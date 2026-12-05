@@ -520,7 +520,6 @@ function normalizeJourneyCategory(category) {
  * Extracts entity information (name, relation, otherNames) from user message and context.
  *
  * @param {object} params
- * @param {string} params.userId
  * @param {string} params.message
  * @param {string} [params.context]
  * @returns {Promise<{ name: string|null, relation: string|null, otherNames: string[] }>}

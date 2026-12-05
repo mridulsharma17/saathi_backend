@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 // Configuration
-const DEFAULT_TIMEOUT_MS = parseInt(process.env.AI_REQUEST_TIMEOUT_MS || '60000', 10); // 1 minute timeout
+const DEFAULT_TIMEOUT_MS = parseInt(process.env.AI_REQUEST_TIMEOUT_MS || '20000', 10); // 20-second timeout
 const COOLDOWN_DURATION_MS = 60 * 1000; // 1 minute cooldown for failed / rate-limited keys
 
 /**
@@ -517,106 +517,102 @@ function normalizeJourneyCategory(category) {
 }
 
 /**
- * Executes the 2-step AI pipeline for /api/chat.
- *
- * STEP 1: Fast entity extraction (name, relation, other_names).
- * STEP 2: Unified main AI pass (Rahi persona response, updated 200-300 word context, smartMemory, journey detection).
+ * Extracts entity information (name, relation, otherNames) from user message and context.
  *
  * @param {object} params
  * @param {string} params.userId
  * @param {string} params.message
  * @param {string} [params.context]
- * @param {string} [params.lastMessageTime]
- * @returns {Promise<object>} Unified response body matching schema
+ * @returns {Promise<{ name: string|null, relation: string|null, otherNames: string[] }>}
  */
-export async function processChat({ userId, message, context = '', lastMessageTime = '' }) {
-  // -------------------------------------------------------------
-  // STEP 1: Entity Identification
-  // -------------------------------------------------------------
-  const step1SystemPrompt = `You are an entity identification system. Analyze the user's message and context.
+export async function extractEntity({ userId, message, context = '' }) {
+  const systemPrompt = `You are an entity identification system. Analyze the user's message and context.
 Extract:
-1. 'name': The specific proper name or proper nickname of the person/thing mentioned (or null). Generic roles ('crush', 'friend', 'boss', 'brother', 'mom') are NOT names. Put relationship terms under 'relation' and leave 'name' as null.
+1. 'name': The specific proper name or proper nickname of the person/thing mentioned (or null). Generic relationship terms ('crush', 'friend', 'boss', 'brother', 'mom') are NOT names. Put relationship terms under 'relation' and leave 'name' as null.
 2. 'relation': The relationship if mentioned (e.g., 'crush', 'mom', 'brother', 'friend', 'boss', 'ex') (or null).
 3. 'other_names': Array of proper nicknames mentioned.
 Return ONLY valid JSON: { 'name': '...', 'relation': '...', 'other_names': [] }`;
 
-  const step1UserPrompt = `Context: ${context || 'None'}\nUser message: ${message}`;
+  const userPrompt = `Context: ${context || 'None'}\nUser message: ${message}`;
 
-  let step1Result = {};
-  try {
-    step1Result = await executeAIWithFailover({
-      systemPrompt: step1SystemPrompt,
-      userPrompt: step1UserPrompt,
-      isJson: true
-    });
-  } catch (err) {
-    if (err.isAllKeysFailed) throw err;
-    console.warn(`[AI Service] Step 1 entity identification encountered non-fatal error: ${err.message}. Proceeding with defaults.`);
-    step1Result = { name: null, relation: null, other_names: [] };
+  const result = await executeAIWithFailover({
+    systemPrompt,
+    userPrompt,
+    isJson: true
+  });
+
+  const name = (typeof result?.name === 'string' && result.name.trim() !== '') ? result.name.trim() : null;
+  const relation = (typeof result?.relation === 'string' && result.relation.trim() !== '') ? result.relation.trim() : null;
+
+  let otherNames = [];
+  if (Array.isArray(result?.other_names)) {
+    otherNames = result.other_names.filter(n => typeof n === 'string' && n.trim() !== '').map(n => n.trim());
+  } else if (Array.isArray(result?.otherNames)) {
+    otherNames = result.otherNames.filter(n => typeof n === 'string' && n.trim() !== '').map(n => n.trim());
   }
 
-  // Normalize Step 1 extraction fields
-  const extractedName = (typeof step1Result?.name === 'string' && step1Result.name.trim() !== '') ? step1Result.name.trim() : null;
-  const extractedRelation = (typeof step1Result?.relation === 'string' && step1Result.relation.trim() !== '') ? step1Result.relation.trim() : null;
+  return {
+    name,
+    relation,
+    otherNames
+  };
+}
 
-  let otherNamesList = [];
-  if (Array.isArray(step1Result?.other_names)) {
-    otherNamesList = step1Result.other_names.filter(n => typeof n === 'string' && n.trim() !== '').map(n => n.trim());
-  } else if (Array.isArray(step1Result?.otherNames)) {
-    otherNamesList = step1Result.otherNames.filter(n => typeof n === 'string' && n.trim() !== '').map(n => n.trim());
-  }
+/**
+ * Executes the unified AI chat pass for /api/chat.
+ * Accepts rolling context and person memories retrieved by the Android app.
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.message
+ * @param {string} [params.context]
+ * @param {string} [params.entityMemories]
+ * @param {string} [params.lastMessageTime]
+ * @returns {Promise<object>} Unified response body matching schema
+ */
+export async function processChat({ userId, message, context = '', entityMemories = '', lastMessageTime = '' }) {
+  const systemPrompt = `You are Rahi, a witty, natural, emotionally intelligent Indian friend. You talk like a close WhatsApp friend in Hindi, Hinglish, or English (match the user's language and vibe naturally). Keep replies short (20-50 words).
 
-  const primaryAlias = otherNamesList.length > 0 ? otherNamesList[0] : null;
-
-  // -------------------------------------------------------------
-  // STEP 2: Unified Main AI Response & Journey Detection
-  // -------------------------------------------------------------
-  const step2SystemPrompt = `You are Rahi, a witty, natural, emotionally intelligent Indian friend. You talk like a close WhatsApp friend in Hindi, Hinglish, or English (match the user's language and vibe naturally). Keep replies short (20-50 words).
-
-Analyze the user's message, conversation context, and entity information.
+Analyze the user's message, conversation context, and person memories.
 Perform the following tasks:
 1. Reply as Rahi: A warm, witty, genuine friend on WhatsApp.
-2. Update the rolling conversation context: Maintain an updated 200-300 word rolling context summarizing key facts, ongoing topics, emotional dynamics, and recent developments.
-3. Smart Memory: If the user shared a notable personal fact, preference, habit, or detail worth remembering, extract it as { "content": "string", "importance": 1-10 }. If nothing significant to remember, set "content": null and "importance": 1.
+2. Update the rolling conversation context: Maintain an updated 200-300 word rolling context.
+3. Smart Memory: If the user shared a notable personal fact, preference, habit, or detail worth remembering, extract it as { 'content': 'string', 'importance': 1-10 }. If nothing significant, set 'content': null and 'importance': 1.
 4. Journey Detection: Analyze if an important life event occurred (academics/education, career, achievements, relationships, travel, milestone).
    - If an important life event occurred:
      Set journey.save = true and generate:
-     • category: Must be one of ["education", "career", "relationship", "achievement", "travel", "milestone"]
+     • category: Must be one of ['education', 'career', 'relationship', 'achievement', 'travel', 'milestone']
      • title: Original short title
      • description: Brief description of event
      • importance: Integer 1-10
-     • normalized_title: Exact format "Subject | Action | Object" (e.g. "Java | Achieved Outstanding Grade | Course", "Google | Received Internship Offer | Software Engineering")
+     • normalized_title: Exact format 'Subject | Action | Object' (e.g. 'Java | Achieved 95/100 | Course')
    - If no important life event occurred:
      Set journey.save = false
-     category: ""
-     title: ""
-     description: ""
-     importance: 0
-     normalized_title: ""
 
 Return ONLY valid JSON matching this exact structure:
 {
   "reply": "string (Rahi's response text, 20-50 words)",
   "updatedContext": "string (updated 200-300 word rolling context)",
+  "entityName": "string or null",
+  "newAlias": "string or null",
   "smartMemory": {
     "content": "string or null",
     "importance": 1-10
   },
   "journey": {
-    "save": true,
-    "category": "education",
-    "title": "Cleared semester exams",
-    "description": "Passed 4th semester with good marks",
-    "importance": 8,
-    "normalized_title": "Semester Exams | Cleared With Good Marks | Academics"
+    "save": true/false,
+    "category": "string",
+    "title": "string",
+    "description": "string",
+    "importance": 1-10,
+    "normalizedTitle": "Subject | Action | Object"
   }
 }`;
 
-  const step2UserPrompt = `Current Time / Last Message Time: ${lastMessageTime || new Date().toISOString()}
-Extracted Entities:
-- Name: ${extractedName || 'None'}
-- Relation: ${extractedRelation || 'None'}
-- Other Names / Nicknames: ${JSON.stringify(otherNamesList)}
+  const userPrompt = `Current Time / Last Message Time: ${lastMessageTime || new Date().toISOString()}
+
+Person Memories (Retrieved facts about people discussed):
+${entityMemories || 'None'}
 
 Rolling Conversation Memory:
 ${context || 'No previous conversation context.'}
@@ -624,43 +620,41 @@ ${context || 'No previous conversation context.'}
 User Message:
 ${message}`;
 
-  const step2Result = await executeAIWithFailover({
-    systemPrompt: step2SystemPrompt,
-    userPrompt: step2UserPrompt,
+  const aiResult = await executeAIWithFailover({
+    systemPrompt,
+    userPrompt,
     isJson: true
   });
 
+  // Normalize entityName and newAlias
+  const entityName = (typeof aiResult?.entityName === 'string' && aiResult.entityName.trim() !== '') ? aiResult.entityName.trim() : null;
+  const newAlias = (typeof aiResult?.newAlias === 'string' && aiResult.newAlias.trim() !== '') ? aiResult.newAlias.trim() : null;
+
   // Normalize Journey fields
-  const isJourneySave = Boolean(step2Result.journey?.save);
-  const journeyCategory = isJourneySave ? normalizeJourneyCategory(step2Result.journey?.category) : '';
-  const journeyTitle = isJourneySave ? (step2Result.journey?.title || '') : '';
-  const journeyDescription = isJourneySave ? (step2Result.journey?.description || '') : '';
+  const isJourneySave = Boolean(aiResult?.journey?.save);
+  const journeyCategory = isJourneySave ? normalizeJourneyCategory(aiResult.journey?.category) : '';
+  const journeyTitle = isJourneySave ? (aiResult.journey?.title || '') : '';
+  const journeyDescription = isJourneySave ? (aiResult.journey?.description || '') : '';
   const journeyImportance = isJourneySave
-    ? Math.max(1, Math.min(10, parseInt(step2Result.journey?.importance || '1', 10)))
+    ? Math.max(1, Math.min(10, parseInt(aiResult.journey?.importance || '1', 10)))
     : 0;
   const normalizedTitle = isJourneySave
-    ? (step2Result.journey?.normalizedTitle || step2Result.journey?.normalized_title || '')
+    ? (aiResult.journey?.normalizedTitle || aiResult.journey?.normalized_title || '')
     : '';
 
   // Smart Memory normalization
-  const smartMemoryContent = step2Result.smartMemory?.content && typeof step2Result.smartMemory.content === 'string' && step2Result.smartMemory.content.trim() !== ''
-    ? step2Result.smartMemory.content.trim()
+  const smartMemoryContent = aiResult?.smartMemory?.content && typeof aiResult.smartMemory.content === 'string' && aiResult.smartMemory.content.trim() !== ''
+    ? aiResult.smartMemory.content.trim()
     : null;
-  const smartMemoryImportance = typeof step2Result.smartMemory?.importance === 'number'
-    ? Math.max(1, Math.min(10, step2Result.smartMemory.importance))
+  const smartMemoryImportance = typeof aiResult?.smartMemory?.importance === 'number'
+    ? Math.max(1, Math.min(10, aiResult.smartMemory.importance))
     : (smartMemoryContent ? 5 : 1);
 
-  // Return final unified JSON payload
   return {
-    reply: step2Result.reply || '',
-    updatedContext: step2Result.updatedContext || context || '',
-    entityExtraction: {
-      name: extractedName,
-      relation: extractedRelation,
-      otherNames: otherNamesList
-    },
-    entityName: extractedName,
-    newAlias: primaryAlias,
+    reply: aiResult?.reply || '',
+    updatedContext: aiResult?.updatedContext || context || '',
+    entityName,
+    newAlias,
     smartMemory: {
       content: smartMemoryContent,
       importance: smartMemoryImportance
@@ -671,7 +665,7 @@ ${message}`;
       title: journeyTitle,
       description: journeyDescription,
       importance: journeyImportance,
-      normalizedTitle: normalizedTitle
+      normalizedTitle
     }
   };
 }

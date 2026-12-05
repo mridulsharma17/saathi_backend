@@ -73,6 +73,15 @@ async function runTests() {
     const otpData = await otpRes.json();
     assert(otpRes.status === 400 && otpData.success === false, 'POST /api/send-otp remains untouched and returns 400 on missing email');
 
+    // Test Validation on POST /api/extract-entity
+    const extractValidationRes = await fetch(`${baseUrl}/api/extract-entity`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: 'u123' }) // missing message
+    });
+    const extractValidationData = await extractValidationRes.json();
+    assert(extractValidationRes.status === 400 && extractValidationData.error.includes('message'), 'POST /api/extract-entity returns 400 when message is missing');
+
     // Test Validation on POST /api/chat
     const chatValidationRes = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
@@ -91,8 +100,27 @@ async function runTests() {
     const checkinValidationData = await checkinValidationRes.json();
     assert(checkinValidationRes.status === 400 && checkinValidationData.error.includes('lastUserMessageDate'), 'POST /api/inactivity-checkin returns 400 when required fields are missing');
 
+    // Test Live Entity Extraction or 503 response
+    console.log('\n--- 4a. Testing POST /api/extract-entity execution ---');
+    const extractRes = await fetch(`${baseUrl}/api/extract-entity`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: 'user_test_1',
+        message: 'Mera dost Rohan aur uska nickname Rohu hai.',
+        context: 'User is talking about college friends.'
+      })
+    });
+    const extractData = await extractRes.json();
+    if (extractRes.status === 200) {
+      assert('name' in extractData && 'relation' in extractData && Array.isArray(extractData.otherNames), 'POST /api/extract-entity returns { name, relation, otherNames }');
+    } else {
+      assert(extractRes.status === 503, 'POST /api/extract-entity returns HTTP 503 when keys are unavailable');
+      assert(extractData.error === 'AI service temporarily unavailable', 'POST /api/extract-entity returns exact error message');
+    }
+
     // Test Live Chat or 503 response based on keys configured
-    console.log('\n--- 4. Testing POST /api/chat execution ---');
+    console.log('\n--- 4b. Testing POST /api/chat execution ---');
     const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -100,13 +128,15 @@ async function runTests() {
         userId: 'user_test_1',
         message: 'Bhai kal Java ka exam tha and I scored 95/100 with Rohan!',
         context: 'User is a 2nd year CS student.',
+        entityMemories: 'Rohan is user best friend from college.',
         lastMessageTime: '2026-11-21 14:00:00'
       })
     });
     const chatData = await chatRes.json();
     if (chatRes.status === 200) {
       assert(typeof chatData.reply === 'string' && chatData.reply.length > 0, 'POST /api/chat returns live AI reply');
-      assert('entityExtraction' in chatData, 'POST /api/chat includes entityExtraction');
+      assert('entityName' in chatData && 'newAlias' in chatData, 'POST /api/chat includes entityName and newAlias');
+      assert('smartMemory' in chatData, 'POST /api/chat includes smartMemory');
       assert('journey' in chatData, 'POST /api/chat includes journey');
     } else {
       assert(chatRes.status === 503, 'POST /api/chat returns HTTP 503 when keys are unavailable');

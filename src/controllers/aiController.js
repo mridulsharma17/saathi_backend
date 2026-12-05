@@ -1,14 +1,46 @@
-import { processChat, generateInactivityCheckin, checkAllKeysStatus } from '../services/aiService.js';
+import { extractEntity, processChat, generateInactivityCheckin, checkAllKeysStatus } from '../services/aiService.js';
+
+/**
+ * Controller for POST /api/extract-entity
+ * Extracts person name, relationship, and nicknames from user message and context.
+ */
+export async function handleExtractEntity(req, res, next) {
+  try {
+    const { userId, message, context } = req.body || {};
+
+    if (!userId || typeof userId !== 'string' || userId.trim() === '') {
+      return res.status(400).json({ error: 'Missing or invalid required field: userId' });
+    }
+    if (!message || typeof message !== 'string' || message.trim() === '') {
+      return res.status(400).json({ error: 'Missing or invalid required field: message' });
+    }
+
+    const result = await extractEntity({
+      userId: userId.trim(),
+      message: message.trim(),
+      context: typeof context === 'string' ? context.trim() : ''
+    });
+
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error('[AI Controller] Error in handleExtractEntity:', error.message);
+
+    if (error.statusCode === 503 || error.isAllKeysFailed || error.message?.includes('AI service temporarily unavailable')) {
+      return res.status(503).json({ error: 'AI service temporarily unavailable' });
+    }
+
+    return res.status(500).json({ error: error.message || 'Internal server error while extracting entity' });
+  }
+}
 
 /**
  * Controller for POST /api/chat
- * Handles 2-step AI pipeline:
- *  1. Entity identification
- *  2. Unified Rahi response, context update, smart memory & journey detection.
+ * Handles unified Rahi response, context update, smart memory & journey detection
+ * using retrieved entityMemories and rolling context.
  */
 export async function handleChat(req, res, next) {
   try {
-    const { userId, message, context, lastMessageTime } = req.body || {};
+    const { userId, message, context, entityMemories, lastMessageTime } = req.body || {};
 
     // Validate required fields
     if (!userId || typeof userId !== 'string' || userId.trim() === '') {
@@ -22,6 +54,7 @@ export async function handleChat(req, res, next) {
       userId: userId.trim(),
       message: message.trim(),
       context: typeof context === 'string' ? context.trim() : '',
+      entityMemories: typeof entityMemories === 'string' ? entityMemories.trim() : '',
       lastMessageTime: typeof lastMessageTime === 'string' ? lastMessageTime.trim() : new Date().toISOString()
     });
 

@@ -1,7 +1,10 @@
 import { Router } from 'express';
-import { handleChat, handleInactivityCheckin, handleKeysStatus } from '../controllers/aiController.js';
+import { handleExtractEntity, handleChat, handleInactivityCheckin, handleKeysStatus } from '../controllers/aiController.js';
 
 const router = Router();
+
+// Endpoint 0: POST /api/extract-entity
+router.post('/extract-entity', handleExtractEntity);
 
 // Endpoint 1: POST /api/chat
 router.post('/chat', handleChat);

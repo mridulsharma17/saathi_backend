@@ -530,7 +530,9 @@ Extract:
 1. 'name': The specific proper name or proper nickname of the person/thing mentioned (or null). Generic relationship terms ('crush', 'friend', 'boss', 'brother', 'mom') are NOT names. Put relationship terms under 'relation' and leave 'name' as null.
 2. 'relation': The relationship if mentioned (e.g., 'crush', 'mom', 'brother', 'friend', 'boss', 'ex') (or null).
 3. 'other_names': Array of proper nicknames mentioned.
-Return ONLY valid JSON: { 'name': '...', 'relation': '...', 'other_names': [] }`;
+4. Detect 'needMotivation': Set true if the user expresses stress, doubt, anxiety, low confidence, or asks for encouragement/advice. Otherwise set false.
+5. Extract 'motivationCategory': If needMotivation is true, select the relevant category: 'education' | 'career' | 'relationship' | 'achievement' | 'travel' | 'milestone' | 'general'. Otherwise set null.
+Return ONLY valid JSON: { "name": "string or null", "relation": "string or null", "otherNames": [], "needMotivation": true/false, "motivationCategory": "string or null" }`;
 
   const userPrompt = `Context: ${context || 'None'}\nUser message: ${message}`;
 
@@ -550,10 +552,15 @@ Return ONLY valid JSON: { 'name': '...', 'relation': '...', 'other_names': [] }`
     otherNames = result.otherNames.filter(n => typeof n === 'string' && n.trim() !== '').map(n => n.trim());
   }
 
+  const needMotivation = Boolean(result?.needMotivation);
+  const motivationCategory = (typeof result?.motivationCategory === 'string' && result.motivationCategory.trim() !== '') ? result.motivationCategory.trim() : null;
+
   return {
     name,
     relation,
-    otherNames
+    otherNames,
+    needMotivation,
+    motivationCategory
   };
 }
 
